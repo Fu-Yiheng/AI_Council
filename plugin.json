@@ -1,0 +1,12 @@
+{
+  "name": "ai-council",
+  "version": "1.0.0",
+  "description": "Antigravity plugin/skill for three-way AI roundtable discussions (GPT via local Codex CLI, Claude Opus via local Claude Code CLI, and Gemini via Antigravity) with parallel blind opening, divergence-board rebuttal, and local evidence adjudication. Supports debate and panel modes, with a reserved Claude Code chair interface.",
+  "license": "MIT",
+  "author": {
+    "name": "Fu-Yiheng",
+    "url": "https://github.com/Fu-Yiheng"
+  },
+  "homepage": "https://github.com/Fu-Yiheng/AI_Council",
+  "repository": "https://github.com/Fu-Yiheng/AI_Council"
+}
