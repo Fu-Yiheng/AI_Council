@@ -2,7 +2,7 @@
 
 An Antigravity plugin and skill for running structured **three-way AI roundtable discussions** among **GPT** (local Codex CLI), **Claude Opus** (local Claude Code CLI), and **Gemini** (Antigravity) — using your existing subscriptions with **zero extra API keys**.
 
-Built to eliminate anchoring, sycophancy, and unverified hallucinations in multi-model discussions through **parallel blind opening**, **divergence-board cross-examination**, and **local evidence adjudication**.
+Built to eliminate anchoring, sycophancy, and unverified hallucinations in multi-model discussions through **parallel blind opening**, **independent two-judge hearings**, **divergence-board cross-examination**, and **local evidence adjudication**.
 
 > **Platform**: Windows 10 / 11 (pure Windows PowerShell 5.1 — no Git Bash or WSL required).  
 > [中文说明见下方](#中文说明)
@@ -11,48 +11,58 @@ Built to eliminate anchoring, sycophancy, and unverified hallucinations in multi
 
 ## Key Features
 
-1. **Two Explicit Discussion Modes (Mandatory Choice at Launch)**
+1. **Three Explicit Discussion Modes (Mandatory Choice at Launch)**
    - **`debate` (Equal Roundtable)**: All three models independently analyze the same brief in parallel without seeing each other's opening stances, then cross-examine only the unresolved divergences. Best for theoretical derivations, experimental design, paper rebuttal strategy, and architectural trade-offs.
    - **`panel` (Specialized Complementary Roles)**: Assigns each model a complementary lens before cross-examination:
      - **GPT**: math derivations, code/algorithmic logic, numerical sanity checks, and hard edge cases;
      - **Opus**: global structure, scientific rigor, methodology/reviewer-2 critique, and systemic risks;
      - **Gemini**: multimodal figures/tables, long-context cross-file consistency, and requirement alignment.
-   - Both `SKILL.md` and `council.ps1` enforce `-Mode debate|panel` (no silent default) and `-OpusEffort xhigh|max` when Opus runs externally.
+   - **`inquiry` (Structured Hearing / 质询)**: You explicitly designate **who provides the materials** (`-Presenter gemini|gpt|opus`). That model prepares a structured dossier (`dossier_<presenter>.md`), which is handed simultaneously to the **other two models** for completely independent, blind judgment (`r1_<judge1>.md`, `r1_<judge2>.md`). Finally, the **inquiring Chair** (the AI that initiated the inquiry) verifies disputed claims against local files and writes the final summary (`council_summary.md`).
+   - Both `SKILL.md` and `council.ps1` enforce `-Mode debate|panel|inquiry` (no silent default), `-Presenter gemini|gpt|opus` for `inquiry`, and `-OpusEffort xhigh|max` when Opus runs externally.
 
-2. **True Three-Way Parallel Blind Opening**
-   - `council.ps1 open` launches local GPT CLI and local Opus CLI **concurrently** in read-only mode while the Chair (Gemini) writes its own `r1_gemini.md` before reading external responses.
-   - Prevents anchoring bias and cuts wall-clock latency to `max(GPT, Opus)` instead of the sum.
+2. **True Parallel Blind Execution**
+   - In `debate` / `panel`, `council.ps1 open` launches local GPT CLI and local Opus CLI **concurrently** in read-only mode while the Chair writes its own `r1_<chair>.md` before reading external responses.
+   - In `inquiry`, once `dossier_<presenter>.md` is ready (`present` or Chair-written), `council.ps1 judge` delivers it to both remaining models simultaneously with zero cross-visibility.
 
 3. **Divergence-Board Rebuttal & Evidence Adjudication**
-   - Agreed, verified points are locked after Round 1 so Round 2 spends tokens strictly on numbered divergences (`D1, D2, ...`).
-   - Supports `-Anonymous` (`Panelist A / B / C`) mode, same-session continuation (`continue` / `resume`), hard round caps (`MaxRounds = 2` by default), and single-member recovery (`council.ps1 retry -Member gpt|opus|gemini`) without losing the other model's completed run.
-   - **No model output is treated as ground truth**: the Chair verifies disputed claims against local files/code/data before writing `council_summary.md`.
+   - Agreed, verified points are locked after Round 1 so optional follow-up `rebut` rounds spend tokens strictly on numbered divergences (`D1, D2, ...`).
+   - Supports `-Anonymous` (`Panelist A / B / C`) mode, same-session continuation (`continue` / `resume`), hard round caps (`MaxRounds = 2` by default), and single-member recovery (`council.ps1 retry -Member gpt|opus|gemini [-Round 0|N]`) without losing the other model's completed run.
+   - **No model output or presenter dossier is treated as ground truth**: the Chair verifies disputed claims against local files/code/data before writing `council_summary.md`.
 
 4. **Antigravity First + Reserved Claude Code Chair Interface**
    - Defaults to `-Chair gemini` (Antigravity orchestrating local `gpt.ps1` + `opus.ps1`).
-   - Already implements `-Chair opus` (Claude Code orchestrating local `gpt.ps1` + `gemini.py`), sharing the exact same prompts, templates, and session archive format. See [claude-chair-interface.md](skills/tri-council/references/claude-chair-interface.md).
+   - Already implements `-Chair opus` (Claude Code orchestrating local `gpt.ps1` + `gemini.py`) across all three modes (`debate`, `panel`, `inquiry`), sharing the exact same prompts, templates, and session archive format. See [claude-chair-interface.md](skills/tri-council/references/claude-chair-interface.md).
 
 ---
 
 ## Architecture
 
+### `debate` & `panel`
 ```text
 Phase 0: Shared BRIEF.md + constraints + optional user transcript
    |
    v  [Parallel Blind Opening - no model sees the others' Round 1]
-Phase 1:
-   |-- Gemini (Chair)  --> r1_gemini.md
-   |-- GPT    (CLI)    --> r1_gpt.md      (session persisted)
-   +-- Opus   (CLI)    --> r1_opus.md     (session persisted)
+Phase 1: Gemini (r1_gemini.md) || GPT (r1_gpt.md) || Opus (r1_opus.md)
    |
    v  [Chair locks consensus & builds numbered divergence board]
 Phase 2: board_r1.md --> Parallel Rebuttal (Round 2, optional Round 3)
-   |-- GPT    continue --> r2_gpt.md      (concede / rebut with file:line evidence)
-   |-- Opus   continue --> r2_opus.md     (concede / rebut with file:line evidence)
-   +-- Gemini          --> r2_gemini.md
    |
-   v  [Chair verifies disputes locally & stops on convergence/cap/subjective split]
-Phase 3: council_summary.md (consensus, verified decisions, rejected claims, user decisions)
+   v  [Chair verifies disputes locally]
+Phase 3: council_summary.md
+```
+
+### `inquiry` (Structured Hearing)
+```text
+Step 0: init -Mode inquiry -Presenter <gemini|gpt|opus>
+   |
+   v  [Designated Presenter submits structured materials & self-check Q1..Qn]
+Step 1: present (or Chair writes) --> dossier_<presenter>.md
+   |
+   v  [Handed to the OTHER TWO models simultaneously, mutually blind]
+Step 2: judge --> r1_<judge1>.md  ||  r1_<judge2>.md
+   |
+   v  [Inquiring Chair verifies both judgments against local files & summarizes]
+Step 3: council_summary.md  (optional rebut round if requested)
 ```
 
 ---
@@ -107,11 +117,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.agents\skills\tri-co
 
 ## Usage
 
-In Antigravity, invoke the skill in natural language and specify **`debate`** or **`panel`** (if omitted, the agent will ask you first along with Opus effort `xhigh`/`max`):
+In Antigravity, invoke the skill in natural language and specify **`debate`**, **`panel`**, or **`inquiry`** (plus who provides the materials for `inquiry` and Opus effort `xhigh`/`max`; if omitted, the agent asks upfront):
 
 - *"Start a `debate` tri-council with GPT, Opus (xhigh), and Gemini on our experimental design in `plan.md`."*
 - *"Run a `panel` tri-council (anonymous, Opus max) to audit `paper.tex`, `analysis.py`, and `fig2.png`."*
-- *"Check tri-council environment."*
+- *"Run an `inquiry` tri-council: let Opus (xhigh) prepare the materials from `draft.md`, send them to GPT and Gemini for independent judgment, and summarize."*
 
 ### CLI Quick Reference
 
@@ -121,20 +131,22 @@ $COUNCIL = "$HOME\.agents\skills\tri-council\scripts\council.ps1"
 # 1. Check adapters (-All includes the reserved Claude-chair Gemini adapter)
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL doctor -Chair gemini
 
-# 2. Initialize a session (-Mode debate|panel and -OpusEffort xhigh|max are required)
+# 2A. debate / panel flow
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL init `
   -Mode panel -OpusEffort xhigh -Brief ".\brief.md" -Name "design_audit" -Project "."
-
-# 3. Launch GPT + Opus in parallel for Round 1 (while Chair writes r1_gemini.md)
-powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL open -Session "<session_dir>"
-
-# 4. Launch Round 2 cross-examination from the Chair's divergence board
+powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL open  -Session "<session_dir>"
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL rebut -Session "<session_dir>" -Board "<session_dir>\board_r1.md"
 
-# 5. Retry only one failed/timed-out member without discarding the other
+# 2B. inquiry flow (e.g. GPT presents -> Opus & Gemini independently judge -> Chair summarizes)
+powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL init `
+  -Mode inquiry -Presenter gpt -OpusEffort xhigh -Brief ".\brief.md" -Name "method_inquiry" -Project "."
+powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL present -Session "<session_dir>"
+powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL judge   -Session "<session_dir>"
+
+# 3. Retry only one failed/timed-out member (-Round 0 retries inquiry present stage)
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL retry -Session "<session_dir>" -Member opus -Round 1
 
-# 6. Inspect sessions
+# 4. Inspect sessions
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL status -List
 ```
 
@@ -156,16 +168,17 @@ MIT — see [LICENSE](LICENSE).
 
 ### 核心设计
 
-1. **双模式并存，发起必选（禁止静默默认）**：
+1. **三种模式并存，发起必选（禁止静默默认）**：
    - **`debate`（平等圆桌）**：三方同题独立盲开 → 主持人提炼分歧板 → 针对分歧编号（`D1, D2, ...`）交叉质询 → 本地核实裁决。适合理论推导、实验方案设计、审稿意见回复、论文立意争论。
    - **`panel`（分工互补）**：按三家强项分配专属审视视角后再交叉质询——**GPT** 专攻数学推导/代码逻辑与硬漏洞；**Opus** 专攻结构叙事/科研严谨性与系统风险；**Gemini** 专攻多模态图件/长上下文与跨文件一致性。
-   - 发起时必须明确 `-Mode debate|panel`（以及 Opus 参与时的 `-OpusEffort xhigh|max`），未指定时脚本拦截并提示先问用户。
-2. **真三方并发盲开，消除锚定从众**：
-   - `council.ps1 open` 并发拉起本地只读 GPT 与 Opus，同时主持人（Gemini）在看外部结果前先写完 `r1_gemini.md`，既消除互相锚定，又把耗时压到最慢单家。
-3. **分歧板聚焦 + 本地核实铁律**：
-   - Round 1 已确认共识直接锁定，Round 2 只针对分歧表用各自 `continue` 续聊有据反驳；支持 `-Anonymous`（`Panelist A/B/C` 匿名标签）与 `retry` 单方补跑；任何模型的输出都必须由主持人回到本地文件核实后才写入 `council_summary.md`。
+   - **`inquiry`（质询模式）**：由用户指定某一方（`-Presenter gemini|gpt|opus`）整理并提交材料包（`dossier_<presenter>.md`） → 同步提供给另外两方互不可见地做出独立判断（`r1_<judge1>.md`、`r1_<judge2>.md`） → 最后由**提出质询的 AI**（当前即主持人）对照本地文件核实并做最终总结（`council_summary.md`）。
+   - 发起时必须明确 `-Mode debate|panel|inquiry`（`inquiry` 另需明确 `-Presenter`，Opus 参与时另需 `-OpusEffort xhigh|max`），未指定时脚本拦截并提示先问用户。
+2. **并发独立执行，消除锚定从众**：
+   - `debate`/`panel` 的首轮盲开与 `inquiry` 的双评审独立判断均并发且互不可见；支持 `-Anonymous`（`Panelist A/B/C` 匿名标签）与 `retry` 单方补跑（`-Round 0` 补跑质询材料提交阶段）。
+3. **证据核实铁律**：
+   - 任何模型的输出或材料包自述都必须由主持人回到本地原始文件核实后才写入 `council_summary.md`。
 4. **Antigravity 主入口 + 预留 Claude Code 发起接口**：
-   - 当前默认 `-Chair gemini`（Antigravity 发起）；同时在 `council.ps1` 与 [claude-chair-interface.md](skills/tri-council/references/claude-chair-interface.md) 完整预留 `-Chair opus`（Claude Code 发起，并发调用本地 `gpt.ps1` + `gemini.py`）。
+   - 当前默认 `-Chair gemini`（Antigravity 发起）；同时在 `council.ps1` 与 [claude-chair-interface.md](skills/tri-council/references/claude-chair-interface.md) 完整预留 `-Chair opus`（Claude Code 发起，并发调用本地 `gpt.ps1` + `gemini.py`），全面支持全部三种模式。
 
 ### 安装与自检（Windows）
 
@@ -175,7 +188,7 @@ cd AI_Council
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-安装完成后重启 Antigravity（或新开对话），直接说「检查三方讨论环境」或「开个 `debate` / `panel` 三方圆桌让 GPT、Opus、Gemini 讨论一下……」。
+安装完成后重启 Antigravity（或新开对话），直接说「检查三方讨论环境」或「发起 `debate` / `panel` / `inquiry` 三方讨论……」。
 
 - **可选配置文件**：如需自定义底层 `gpt.ps1` / `opus.ps1` / `gemini.py` 路径，可在 `$HOME\.tri-council\config.json` 中填写 `gpt_script`、`opus_script`、`gemini_script`、`python`、`sessions_dir`，或设置对应环境变量 `TRI_COUNCIL_*`。
 - **会话记录默认路径**：`$HOME\.gemini\tri-council\sessions\<时间>_<模式>_<短名>\`（位于项目目录和同步盘之外）。

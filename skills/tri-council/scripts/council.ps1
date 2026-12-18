@@ -5,26 +5,39 @@ Pure Windows PowerShell 5.1, ASCII-only script, UTF-8 (no BOM) file I/O.
 Designed for Antigravity (Gemini as Chair: -Chair gemini, calls local GPT CLI + local Opus CLI in parallel),
 with a unified adapter interface reserved for Claude Code (Opus as Chair: -Chair opus, calls local GPT CLI + local Gemini CLI).
 
+Modes (REQUIRED at init; never silently defaulted):
+  debate   Equal roundtable: parallel blind opening + divergence-board cross-examination + adjudication.
+  panel    Specialized complementary roles (GPT math/code, Opus rigor/structure, Gemini multimodal/consistency) + cross-examination.
+  inquiry  Structured hearing: user designates -Presenter (gemini|gpt|opus) to submit materials (dossier_<presenter>.md),
+           the other two models make independent blind judgments, and the inquiring Chair verifies & summarizes.
+
 Subcommands:
-  doctor  [-Chair gemini|opus] [-All] [-Live]
-  init    -Mode debate|panel -Brief <file.md> -Name <ascii> -Project <dir> [-Chair gemini|opus]
-          [-OpusEffort max|xhigh] [-GptModel gpt-6.2-sol] [-GptEffort xhigh] [-GeminiModel gemini-4-neon-xhigh]
-          [-AddDir "a;b"] [-Image "a.png;b.png"] [-Attach "f1;f2"] [-Transcript <jsonl>]
-          [-Anonymous] [-MaxRounds 2] [-OpusBudgetUsd 10] [-TimeoutMin 60] [-SessionDir <dir>] [-SessionsRoot <dir>]
-  open    (either -Session <dir> created by init, OR the same creation flags as init)
-          Runs Round 1 external participants in TRUE PARALLEL and mirrors outputs to r1_<member>.md.
-  rebut   -Session <dir> -Board <board.md> [-Round <N>] [-Image "a.png;b.png"] [-Attach "f1;f2"]
-          [-TimeoutMin 60] [-OpusBudgetUsd 10] [-Force]
-          Runs Round N (default last+1) cross-examination in TRUE PARALLEL via each worker's continue/resume.
-  retry   -Session <dir> -Member gpt|opus|gemini [-Round <N>] [-TimeoutMin 60] [-OpusBudgetUsd 10]
-          Re-runs ONLY one failed/timed-out participant for a round without discarding the other participant.
-  status  [-Session <dir>] [-List] [-SessionsRoot <dir>]
+  doctor   [-Chair gemini|opus] [-All] [-Live]
+  init     -Mode debate|panel|inquiry [-Presenter gemini|gpt|opus] [-Dossier <file.md>]
+           -Brief <file.md> -Name <ascii> -Project <dir> [-Chair gemini|opus]
+           [-OpusEffort max|xhigh] [-GptModel gpt-6.2-sol] [-GptEffort xhigh] [-GeminiModel gemini-4-neon-xhigh]
+           [-AddDir "a;b"] [-Image "a.png;b.png"] [-Attach "f1;f2"] [-Transcript <jsonl>]
+           [-Anonymous] [-MaxRounds 2] [-OpusBudgetUsd 10] [-TimeoutMin 60] [-SessionDir <dir>] [-SessionsRoot <dir>]
+  open     (either -Session <dir> created by init, OR the same creation flags as init)
+           For debate/panel: runs Round 1 external participants in TRUE PARALLEL.
+           For inquiry: runs present (if needed) then judge.
+  present  -Session <dir> [-TimeoutMin 60] [-OpusBudgetUsd 10]
+           Inquiry Stage 1: runs the external -Presenter to generate dossier_<presenter>.md and renders judge prompts.
+  judge    -Session <dir> [-Dossier <file.md>] [-TimeoutMin 60] [-OpusBudgetUsd 10]
+           Inquiry Stage 2: sends dossier_<presenter>.md to the other two models; runs external judge(s) in parallel.
+  rebut    -Session <dir> -Board <board.md> [-Round <N>] [-Image "a.png;b.png"] [-Attach "f1;f2"]
+           [-TimeoutMin 60] [-OpusBudgetUsd 10] [-Force]
+           Runs Round N (default last+1) cross-examination in TRUE PARALLEL via each worker's continue/resume.
+  retry    -Session <dir> -Member gpt|opus|gemini [-Round <N>] [-TimeoutMin 60] [-OpusBudgetUsd 10]
+           Re-runs ONLY one failed/timed-out participant (use -Round 0 to retry inquiry present stage).
+  status   [-Session <dir>] [-List] [-SessionsRoot <dir>]
 
 Strict rules enforced by script:
-  1. -Mode is REQUIRED and must be 'debate' or 'panel' (never silently defaulted).
-  2. Whenever 'opus' is an external participant (-Chair gemini), -OpusEffort is REQUIRED and must be 'max' or 'xhigh'.
-  3. GPT always uses local Codex CLI (gpt.ps1); 'ultra' effort blocked unless -AllowUltra.
-  4. All external workers run read-only; sessions live outside project/cloud dirs by default (%USERPROFILE%\.gemini\tri-council\sessions).
+  1. -Mode is REQUIRED and must be 'debate', 'panel', or 'inquiry' (never silently defaulted).
+  2. For -Mode inquiry, -Presenter is REQUIRED and must be 'gemini', 'gpt', or 'opus'.
+  3. Whenever 'opus' is an external participant (-Chair gemini), -OpusEffort is REQUIRED and must be 'max' or 'xhigh'.
+  4. GPT always uses local Codex CLI (gpt.ps1); 'ultra' effort blocked unless -AllowUltra.
+  5. All external workers run read-only; sessions live outside project/cloud dirs by default (%USERPROFILE%\.gemini\tri-council\sessions).
 
 Optional config file: %USERPROFILE%\.tri-council\config.json
   Keys: sessions_dir, gpt_script, opus_script, gemini_script, python
@@ -35,11 +48,13 @@ Environment overrides:
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('doctor', 'init', 'open', 'rebut', 'retry', 'status', 'help')]
+  [ValidateSet('doctor', 'init', 'open', 'present', 'judge', 'rebut', 'retry', 'status', 'help')]
   [string]$Command = 'help',
 
   [string]$Chair = 'gemini',
   [string]$Mode = '',
+  [string]$Presenter = '',
+  [string]$Dossier = '',
   [string]$Brief = '',
   [string]$Name = '',
   [string]$Project = '.',
@@ -52,7 +67,7 @@ param(
   [string]$SessionsRoot = '',
   [string]$Board = '',
   [string]$Member = '',
-  [int]$Round = 0,
+  [int]$Round = -1,
 
   [string]$GptModel = 'gpt-6.2-sol',
   [string]$GptEffort = 'xhigh',
@@ -179,14 +194,20 @@ function Load-State([string]$Dir) {
   $sf = Join-Path $Dir 'state.json'
   if (-not (Test-Path -LiteralPath $sf)) { Fail "state.json not found in session folder: $Dir" 2 }
   $obj = (Read-Utf8 $sf) | ConvertFrom-Json
-  if ($null -eq $obj.add_dirs) { $obj | Add-Member -NotePropertyName add_dirs -NotePropertyValue @() -Force }
-  if ($null -eq $obj.images) { $obj | Add-Member -NotePropertyName images -NotePropertyValue @() -Force }
-  if ($null -eq $obj.attachments) { $obj | Add-Member -NotePropertyName attachments -NotePropertyValue @() -Force }
-  if ($null -eq $obj.rounds) { $obj | Add-Member -NotePropertyName rounds -NotePropertyValue @() -Force }
-  $obj.add_dirs = @($obj.add_dirs | Where-Object { $_ })
-  $obj.images = @($obj.images | Where-Object { $_ })
-  $obj.attachments = @($obj.attachments | Where-Object { $_ })
-  $obj.rounds = @($obj.rounds | Where-Object { $_ })
+  foreach ($arrName in @('add_dirs', 'images', 'attachments', 'rounds', 'externals', 'judges', 'external_judges')) {
+    if ($null -eq $obj.$arrName) {
+      $obj | Add-Member -NotePropertyName $arrName -NotePropertyValue @() -Force
+    }
+    $obj.$arrName = @($obj.$arrName | Where-Object { $_ })
+  }
+  foreach ($strName in @('presenter', 'dossier_file')) {
+    if ($null -eq $obj.$strName) {
+      $obj | Add-Member -NotePropertyName $strName -NotePropertyValue '' -Force
+    }
+  }
+  if ($null -eq $obj.dossier_ready) {
+    $obj | Add-Member -NotePropertyName dossier_ready -NotePropertyValue $false -Force
+  }
   return $obj
 }
 
@@ -295,8 +316,16 @@ function Assert-InputsForNewSession {
   if (@('gemini', 'opus') -notcontains $Chair) {
     Fail "Invalid -Chair '$Chair'. Supported: gemini, opus" 2
   }
-  if (@('debate', 'panel') -notcontains $Mode) {
-    Fail "-Mode is REQUIRED and must be 'debate' or 'panel' (got '$Mode'). Ask the user to choose debate (equal roundtable) or panel (specialized roles) before starting." 2
+  if (@('debate', 'panel', 'inquiry') -notcontains $Mode) {
+    Fail "-Mode is REQUIRED and must be 'debate', 'panel', or 'inquiry' (got '$Mode'). Ask the user to choose debate (equal roundtable), panel (specialized roles), or inquiry (designated presenter + two independent judges + chair summary) before starting." 2
+  }
+  if ($Mode -eq 'inquiry') {
+    if (@('gemini', 'gpt', 'opus') -notcontains $Presenter) {
+      Fail "-Presenter is REQUIRED for inquiry mode and must be 'gemini', 'gpt', or 'opus' (got '$Presenter'). Ask the user who provides the materials." 2
+    }
+    if ($Dossier -and -not (Test-Path -LiteralPath $Dossier -PathType Leaf)) {
+      Fail "Dossier file not found: $Dossier" 2
+    }
   }
   $externals = Get-ExternalMembers $Chair
   if ($externals -contains 'opus') {
@@ -323,9 +352,7 @@ function Assert-InputsForNewSession {
 
 # ---------------------------------------------------------------- prompt rendering
 
-function Write-Round1Prompts($S) {
-  $labels = $S.labels
-  $chairLabel = $labels.($S.chair)
+function Get-SharedPromptVars($S) {
   $userMsgLine = if ($S.user_messages) { "- 用户原话记录：$($S.user_messages)`n" } else { '' }
   $addDirsLine = if (@($S.add_dirs).Count -gt 0) { "- 附加只读目录：" + (@($S.add_dirs) -join '; ') + "`n" } else { '' }
   $imgSection = if (@($S.images).Count -gt 0) {
@@ -334,21 +361,73 @@ function Write-Round1Prompts($S) {
   $attSection = if (@($S.attachments).Count -gt 0) {
     "- 指定重点文件（绝对路径）：`n" + ((@($S.attachments) | ForEach-Object { "  - $_" }) -join "`n") + "`n"
   } else { '' }
+  return @{
+    BRIEF_PATH         = $S.brief_file
+    USER_MESSAGES_LINE = $userMsgLine
+    PROJECT_DIR        = $S.project
+    ADD_DIRS_LINE      = $addDirsLine
+    IMAGES_SECTION     = $imgSection
+    ATTACH_SECTION     = $attSection
+  }
+}
+
+function Write-Round1Prompts($S) {
+  $labels = $S.labels
+  $chairLabel = $labels.($S.chair)
+  $shared = Get-SharedPromptVars $S
 
   foreach ($m in @('gemini', 'gpt', 'opus')) {
     $tplName = if ($S.mode -eq 'debate') { 'debate_r1.md' } else { "panel_r1_${m}.md" }
     $tplPath = Join-Path $SkillDir ("prompts\" + $tplName)
-    $rendered = Render-Template -Path $tplPath -Vars @{
-      SELF_LABEL         = $labels.$m
-      CHAIR_LABEL        = $chairLabel
-      BRIEF_PATH         = $S.brief_file
-      USER_MESSAGES_LINE = $userMsgLine
-      PROJECT_DIR        = $S.project
-      ADD_DIRS_LINE      = $addDirsLine
-      IMAGES_SECTION     = $imgSection
-      ATTACH_SECTION     = $attSection
-    }
+    $vars = $shared.Clone()
+    $vars['SELF_LABEL'] = $labels.$m
+    $vars['CHAIR_LABEL'] = $chairLabel
+    $rendered = Render-Template -Path $tplPath -Vars $vars
     Write-Utf8 (Join-Path $S.session_dir "r1_prompt_${m}.md") $rendered
+  }
+}
+
+function Write-InquiryPresentPrompt($S) {
+  $labels = $S.labels
+  $shared = Get-SharedPromptVars $S
+  $judges = @($S.judges)
+  $tplPath = Join-Path $SkillDir 'prompts\inquiry_present.md'
+  $vars = $shared.Clone()
+  $vars['PRESENTER_LABEL'] = $labels.($S.presenter)
+  $vars['CHAIR_LABEL'] = $labels.($S.chair)
+  $vars['JUDGE_1_LABEL'] = $labels.($judges[0])
+  $vars['JUDGE_2_LABEL'] = $labels.($judges[1])
+  $rendered = Render-Template -Path $tplPath -Vars $vars
+  Write-Utf8 (Join-Path $S.session_dir ("dossier_prompt_{0}.md" -f $S.presenter)) $rendered
+}
+
+function Write-InquiryJudgePrompts($S) {
+  if (-not $S.dossier_file -or -not (Test-Path -LiteralPath $S.dossier_file -PathType Leaf)) {
+    Fail "Dossier file not ready: $($S.dossier_file)" 1
+  }
+  $labels = $S.labels
+  $shared = Get-SharedPromptVars $S
+  $judges = @($S.judges)
+  $tplPath = Join-Path $SkillDir 'prompts\inquiry_judge.md'
+  $dossierText = Read-Utf8 $S.dossier_file
+  $dossierInline = if ($dossierText.Length -le 30000) {
+    "`n---`n" + $dossierText.Trim() + "`n---`n"
+  } else {
+    ("`n（材料包较长，共 {0} 字符，请直接打开文件完整阅读：{1}）`n" -f $dossierText.Length, $S.dossier_file)
+  }
+
+  for ($idx = 0; $idx -lt $judges.Count; $idx++) {
+    $jm = $judges[$idx]
+    $peer = $judges[1 - $idx]
+    $vars = $shared.Clone()
+    $vars['SELF_LABEL'] = $labels.$jm
+    $vars['CHAIR_LABEL'] = $labels.($S.chair)
+    $vars['PRESENTER_LABEL'] = $labels.($S.presenter)
+    $vars['PEER_JUDGE_LABEL'] = $labels.$peer
+    $vars['DOSSIER_PATH'] = $S.dossier_file
+    $vars['DOSSIER_INLINE'] = $dossierInline
+    $rendered = Render-Template -Path $tplPath -Vars $vars
+    Write-Utf8 (Join-Path $S.session_dir ("r1_prompt_{0}.md" -f $jm)) $rendered
   }
 }
 
@@ -374,21 +453,29 @@ function Write-RebuttalPrompts($S, [int]$RoundNum, [string]$BoardPath) {
 
 # ---------------------------------------------------------------- parallel runner
 
-function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$ExtraImages, [string[]]$ExtraAttach) {
+function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string]$Stage, [string[]]$ExtraImages, [string[]]$ExtraAttach) {
   $psExe = Join-Path $PSHOME 'powershell.exe'
   $workersDir = Join-Path $S.session_dir 'workers'
   New-Item -ItemType Directory -Force -Path $workersDir | Out-Null
 
-  $promptFile = Join-Path $S.session_dir ("r{0}_prompt_{1}.md" -f $RoundNum, $MemberName)
+  $isPresent = ($Stage -eq 'present')
+  $promptFile = if ($isPresent) {
+    Join-Path $S.session_dir ("dossier_prompt_{0}.md" -f $MemberName)
+  } else {
+    Join-Path $S.session_dir ("r{0}_prompt_{1}.md" -f $RoundNum, $MemberName)
+  }
   if (-not (Test-Path -LiteralPath $promptFile -PathType Leaf)) {
-    Fail "Prompt file not found for $MemberName round ${RoundNum}: $promptFile" 1
+    Fail "Prompt file not found for $MemberName (stage=$Stage, round=$RoundNum): $promptFile" 1
   }
 
-  $stdoutLog = Join-Path $workersDir ("{0}_r{1}_stdout.log" -f $MemberName, $RoundNum)
-  $stderrLog = Join-Path $workersDir ("{0}_r{1}_stderr.log" -f $MemberName, $RoundNum)
-  $destMd = Join-Path $S.session_dir ("r{0}_{1}.md" -f $RoundNum, $MemberName)
+  $tag = if ($isPresent) { 'present' } else { "r$RoundNum" }
+  $stdoutLog = Join-Path $workersDir ("{0}_{1}_stdout.log" -f $MemberName, $tag)
+  $stderrLog = Join-Path $workersDir ("{0}_{1}_stderr.log" -f $MemberName, $tag)
+  $destMd = if ($isPresent) { [string]$S.dossier_file } else { Join-Path $S.session_dir ("r{0}_{1}.md" -f $RoundNum, $MemberName) }
   $part = $S.participants.$MemberName
   $tSec = [int]($S.timeout_min * 60)
+  $hasExistingJob = ($part.job_dir) -and (Test-Path -LiteralPath (Join-Path $part.job_dir 'job.json'))
+  $useContinue = (-not $isPresent) -and ($RoundNum -gt 1) -and $hasExistingJob
 
   if ($MemberName -eq 'gpt') {
     $gptScript = Find-GptScript
@@ -397,7 +484,6 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
     $args = New-Object System.Collections.ArrayList
     foreach ($x in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $gptScript)) { [void]$args.Add($x) }
 
-    $useContinue = ($RoundNum -gt 1) -and ($part.job_dir) -and (Test-Path -LiteralPath (Join-Path $part.job_dir 'job.json'))
     if (-not $useContinue) {
       foreach ($x in @(
         'ask',
@@ -426,6 +512,7 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
     }
     return [pscustomobject]@{
       member       = 'gpt'
+      stage        = $Stage
       exe          = $psExe
       args         = @($args)
       cwd          = [string]$S.project
@@ -448,7 +535,6 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
     $args = New-Object System.Collections.ArrayList
     foreach ($x in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $opusScript)) { [void]$args.Add($x) }
 
-    $useContinue = ($RoundNum -gt 1) -and ($part.job_dir) -and (Test-Path -LiteralPath (Join-Path $part.job_dir 'job.json'))
     if (-not $useContinue) {
       $opusAdds = New-Object System.Collections.ArrayList
       [void]$opusAdds.Add([string]$S.session_dir)
@@ -478,6 +564,7 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
     }
     return [pscustomobject]@{
       member       = 'opus'
+      stage        = $Stage
       exe          = $psExe
       args         = @($args)
       cwd          = [string]$S.project
@@ -499,7 +586,6 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
     $args = New-Object System.Collections.ArrayList
     foreach ($x in @('-X', 'utf8', $gemScript)) { [void]$args.Add($x) }
 
-    $useContinue = ($RoundNum -gt 1) -and ($part.job_dir) -and (Test-Path -LiteralPath (Join-Path $part.job_dir 'job.json'))
     if (-not $useContinue) {
       foreach ($x in @(
         'review',
@@ -512,6 +598,9 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
       $allAttach = New-Object System.Collections.ArrayList
       [void]$allAttach.Add([string]$S.brief_file)
       if ($S.user_messages) { [void]$allAttach.Add([string]$S.user_messages) }
+      if ((-not $isPresent) -and $S.dossier_file -and (Test-Path -LiteralPath $S.dossier_file -PathType Leaf)) {
+        [void]$allAttach.Add([string]$S.dossier_file)
+      }
       foreach ($a in @($S.attachments)) { [void]$allAttach.Add([string]$a) }
       foreach ($im in @($S.images)) { [void]$allAttach.Add([string]$im) }
       foreach ($a in @($allAttach | Select-Object -Unique)) {
@@ -529,6 +618,7 @@ function New-AdapterSpec($S, [string]$MemberName, [int]$RoundNum, [string[]]$Ext
     }
     return [pscustomobject]@{
       member       = 'gemini'
+      stage        = $Stage
       exe          = $pyExe
       args         = @($args)
       cwd          = [string]$S.project
@@ -553,6 +643,7 @@ function Collect-AdapterResult($S, $Spec, [int]$RoundNum, [int]$ExitCode, [bool]
   $srcOut = ''
   $summary = [ordered]@{
     member       = $m
+    stage        = $Spec.stage
     round        = $RoundNum
     status       = 'error'
     exit_code    = $ExitCode
@@ -646,10 +737,10 @@ function Collect-AdapterResult($S, $Spec, [int]$RoundNum, [int]$ExitCode, [bool]
   return [pscustomobject]$summary
 }
 
-function Invoke-ParallelAdapters($S, [string[]]$Members, [int]$RoundNum, [string[]]$ExtraImages, [string[]]$ExtraAttach) {
+function Invoke-ParallelAdapters($S, [string[]]$Members, [int]$RoundNum, [string]$Stage, [string[]]$ExtraImages, [string[]]$ExtraAttach) {
   $specs = @()
   foreach ($m in $Members) {
-    $specs += (New-AdapterSpec -S $S -MemberName $m -RoundNum $RoundNum -ExtraImages $ExtraImages -ExtraAttach $ExtraAttach)
+    $specs += (New-AdapterSpec -S $S -MemberName $m -RoundNum $RoundNum -Stage $Stage -ExtraImages $ExtraImages -ExtraAttach $ExtraAttach)
   }
 
   $procs = @()
@@ -669,7 +760,8 @@ function Invoke-ParallelAdapters($S, [string[]]$Members, [int]$RoundNum, [string
       finished  = $false
       elapsed   = 0.0
     }
-    Say ("[{0}] launched round {1} in parallel (pid={2})" -f $sp.member, $RoundNum, $p.Id)
+    $lbl = if ($Stage -eq 'present') { 'present (dossier)' } else { "round $RoundNum" }
+    Say ("[{0}] launched {1} (pid={2})" -f $sp.member, $lbl, $p.Id)
   }
 
   while ($true) {
@@ -680,13 +772,13 @@ function Invoke-ParallelAdapters($S, [string[]]$Members, [int]$RoundNum, [string
         $item.proc.WaitForExit()
         $item.finished = $true
         $item.elapsed = ((Get-Date) - $item.started).TotalMinutes
-        Say ("[{0}] finished round {1} (exit={2}, {3:0.1} min)" -f $item.spec.member, $RoundNum, $item.proc.ExitCode, $item.elapsed)
+        Say ("[{0}] finished {1} (exit={2}, {3:0.1} min)" -f $item.spec.member, $Stage, $item.proc.ExitCode, $item.elapsed)
       } elseif ((Get-Date) -ge $deadline) {
         $item.timed_out = $true
         Stop-ProcTree $item.proc.Id
         $item.finished = $true
         $item.elapsed = ((Get-Date) - $item.started).TotalMinutes
-        Say ("[{0}] TIMED OUT round {1} after {2:0.1} min" -f $item.spec.member, $RoundNum, $item.elapsed)
+        Say ("[{0}] TIMED OUT {1} after {2:0.1} min" -f $item.spec.member, $Stage, $item.elapsed)
       } else {
         $allDone = $false
       }
@@ -712,16 +804,22 @@ function Invoke-ParallelAdapters($S, [string[]]$Members, [int]$RoundNum, [string
   } else {
     $rdRec = [pscustomobject][ordered]@{
       round      = $RoundNum
+      stage      = $Stage
       updated_at = (Get-Date).ToString('s')
       workers    = @($results)
     }
     $S.rounds = @(@($S.rounds) + @($rdRec) | Sort-Object { [int]$_.round })
   }
-  $S.current_round = [Math]::Max([int]$S.current_round, $RoundNum)
+  if ($RoundNum -gt [int]$S.current_round) { $S.current_round = $RoundNum }
   Save-State $S
 
+  $hdr = if ($Stage -eq 'present') {
+    "=== Tri-Council Inquiry Present Summary (presenter=$($S.presenter), chair=$($S.chair)) ==="
+  } else {
+    "=== Tri-Council Round $RoundNum Summary (mode=$($S.mode), chair=$($S.chair)) ==="
+  }
   Say ''
-  Say ("=== Tri-Council Round {0} Summary (mode={1}, chair={2}) ===" -f $RoundNum, $S.mode, $S.chair)
+  Say $hdr
   Say ("session: {0}" -f $S.session_dir)
   foreach ($r in $results) {
     Say ("  [{0}] status={1} | {2} min | {3}" -f $r.member, $r.status, $r.duration_min, $r.detail)
@@ -847,13 +945,45 @@ function New-CouncilSession {
 
   $labels = Get-MemberLabels ([bool]$Anonymous)
   $externals = Get-ExternalMembers $Chair
+  $judges = @()
+  $extJudges = @()
+  $dossierDest = ''
+  $dossierReady = $false
+
+  if ($Mode -eq 'inquiry') {
+    $judges = @('gemini', 'gpt', 'opus' | Where-Object { $_ -ne $Presenter })
+    $extJudges = @($judges | Where-Object { $_ -ne $Chair })
+    $dossierDest = Join-Path $sDir ("dossier_{0}.md" -f $Presenter)
+    if ($Dossier) {
+      $dSrc = (Resolve-Path -LiteralPath $Dossier).ProviderPath
+      if ($dSrc -ine $dossierDest) { Copy-Item -LiteralPath $dSrc -Destination $dossierDest -Force }
+      $dossierReady = $true
+    }
+  }
+
+  $roleFor = {
+    param([string]$m)
+    if ($Mode -eq 'inquiry') {
+      if ($m -eq $Presenter -and $m -eq $Chair) { return 'chair+presenter' }
+      if ($m -eq $Presenter) { return 'presenter' }
+      if ($m -eq $Chair) { return 'chair+judge' }
+      return 'judge'
+    }
+    if ($m -eq $Chair) { return 'chair' }
+    return 'worker'
+  }
 
   $S = [pscustomobject][ordered]@{
-    version         = 1
+    version         = 2
     name            = $Name
     mode            = $Mode
     chair           = $Chair
     externals       = @($externals)
+    presenter       = $Presenter
+    judges          = @($judges)
+    external_judges = @($extJudges)
+    dossier_file    = $dossierDest
+    dossier_ready   = $dossierReady
     anonymous       = [bool]$Anonymous
     labels          = $labels
     project         = $projFull
@@ -876,16 +1006,75 @@ function New-CouncilSession {
     created_at      = (Get-Date).ToString('s')
     updated_at      = (Get-Date).ToString('s')
     participants    = [ordered]@{
-      gemini = [ordered]@{ role = if ($Chair -eq 'gemini') { 'chair' } else { 'worker' }; job_dir = ''; session_id = ''; last_round = 0; last_status = 'init' }
-      gpt    = [ordered]@{ role = if ($Chair -eq 'gpt')    { 'chair' } else { 'worker' }; job_dir = ''; session_id = ''; last_round = 0; last_status = 'init' }
-      opus   = [ordered]@{ role = if ($Chair -eq 'opus')   { 'chair' } else { 'worker' }; job_dir = ''; session_id = ''; last_round = 0; last_status = 'init' }
+      gemini = [ordered]@{ role = (& $roleFor 'gemini'); job_dir = ''; session_id = ''; last_round = 0; last_status = 'init' }
+      gpt    = [ordered]@{ role = (& $roleFor 'gpt');    job_dir = ''; session_id = ''; last_round = 0; last_status = 'init' }
+      opus   = [ordered]@{ role = (& $roleFor 'opus');   job_dir = ''; session_id = ''; last_round = 0; last_status = 'init' }
     }
     rounds          = @()
   }
 
   Save-State $S
-  Write-Round1Prompts $S
+  if ($Mode -eq 'inquiry') {
+    Write-InquiryPresentPrompt $S
+    if ($dossierReady) { Write-InquiryJudgePrompts $S }
+  } else {
+    Write-Round1Prompts $S
+  }
   return $S
+}
+
+function Invoke-InquiryPresent($S) {
+  if ($S.mode -ne 'inquiry') { Fail "present is only for inquiry mode (session mode is '$($S.mode)')." 2 }
+  if ($S.presenter -eq $S.chair) {
+    Say ("Presenter '{0}' is also the Chair." -f $S.presenter)
+    Say ("Write the materials directly to: {0}" -f $S.dossier_file)
+    Say ("(Prompt guide: {0})" -f (Join-Path $S.session_dir ("dossier_prompt_{0}.md" -f $S.presenter)))
+    Say ("Then run: council.ps1 judge -Session `"{0}`"" -f $S.session_dir)
+    return $true
+  }
+  $ok = Invoke-ParallelAdapters -S $S -Members @([string]$S.presenter) -RoundNum 0 -Stage 'present' -ExtraImages @() -ExtraAttach @()
+  if ($ok) {
+    $S.dossier_ready = $true
+    Write-InquiryJudgePrompts $S
+    Save-State $S
+    Say ("Dossier ready: {0}" -f $S.dossier_file)
+    if (@($S.judges) -contains $S.chair) {
+      Say ("next: run council.ps1 judge -Session `"{0}`" asynchronously while Chair ({1}) independently writes r1_{1}.md (guide: r1_prompt_{1}.md)." -f $S.session_dir, $S.chair)
+    } else {
+      Say ("next: run council.ps1 judge -Session `"{0}`"" -f $S.session_dir)
+    }
+  }
+  return $ok
+}
+
+function Invoke-InquiryJudge($S) {
+  if ($S.mode -ne 'inquiry') { Fail "judge is only for inquiry mode (session mode is '$($S.mode)')." 2 }
+  if ($Dossier) {
+    if (-not (Test-Path -LiteralPath $Dossier -PathType Leaf)) { Fail "Dossier file not found: $Dossier" 2 }
+    $dSrc = (Resolve-Path -LiteralPath $Dossier).ProviderPath
+    if ($dSrc -ine $S.dossier_file) { Copy-Item -LiteralPath $dSrc -Destination $S.dossier_file -Force }
+  }
+  if (-not (Test-Path -LiteralPath $S.dossier_file -PathType Leaf) -or ((Get-Item -LiteralPath $S.dossier_file).Length -eq 0)) {
+    if ($S.presenter -eq $S.chair) {
+      Fail ("Dossier not found: {0}. Chair ({1}) must write it first or pass -Dossier <file.md>." -f $S.dossier_file, $S.chair) 2
+    } else {
+      Fail ("Dossier not found: {0}. Run 'council.ps1 present -Session `"{1}`"' first." -f $S.dossier_file, $S.session_dir) 2
+    }
+  }
+  $S.dossier_ready = $true
+  Write-InquiryJudgePrompts $S
+  Save-State $S
+
+  $extJudges = @($S.external_judges)
+  if ($extJudges.Count -eq 0) {
+    Say 'No external judges to run.'
+    return $true
+  }
+  $ok = Invoke-ParallelAdapters -S $S -Members $extJudges -RoundNum 1 -Stage 'round' -ExtraImages @() -ExtraAttach @()
+  if ($ok) {
+    Say ("All external judge(s) finished. Inquiring Chair ({0}) now verifies locally and writes council_summary.md." -f $S.chair)
+  }
+  return $ok
 }
 
 function Invoke-Status {
@@ -893,11 +1082,16 @@ function Invoke-Status {
     $S = Load-State $Session
     Say ("session:   {0}" -f $S.session_dir)
     Say ("name:      {0}  |  mode: {1}  |  chair: {2}  |  anonymous: {3}" -f $S.name, $S.mode, $S.chair, $S.anonymous)
+    if ($S.mode -eq 'inquiry') {
+      Say ("inquiry:   presenter={0} (dossier_ready={1}) -> judges={2}" -f $S.presenter, $S.dossier_ready, (@($S.judges) -join ', '))
+      Say ("dossier:   {0}" -f $S.dossier_file)
+    }
     Say ("project:   {0}" -f $S.project)
     Say ("models:    gpt={0}/{1}  opus={2}/{3}  gemini={4}" -f $S.gpt_model, $S.gpt_effort, $S.opus_model, $S.opus_effort, $S.gemini_model)
     Say ("rounds:    current={0} / max={1}" -f $S.current_round, $S.max_rounds)
     foreach ($rd in @($S.rounds)) {
-      Say ("  Round {0} ({1}):" -f $rd.round, $rd.updated_at)
+      $stLbl = if ($rd.stage) { $rd.stage } else { 'round' }
+      Say ("  Round {0} [{1}] ({2}):" -f $rd.round, $stLbl, $rd.updated_at)
       foreach ($w in @($rd.workers)) {
         Say ("    [{0}] {1} ({2} min) {3} -> {4}" -f $w.member, $w.status, $w.duration_min, $w.detail, $w.output_file)
       }
@@ -917,7 +1111,8 @@ function Invoke-Status {
     if (Test-Path -LiteralPath $sf) {
       try {
         $S = (Read-Utf8 $sf) | ConvertFrom-Json
-        Say ("{0}  [{1}]  chair={2}  rounds={3}/{4}" -f $d.Name, $S.mode, $S.chair, $S.current_round, $S.max_rounds)
+        $extra = if ($S.mode -eq 'inquiry') { " presenter=$($S.presenter)" } else { '' }
+        Say ("{0}  [{1}{2}]  chair={3}  rounds={4}/{5}" -f $d.Name, $S.mode, $extra, $S.chair, $S.current_round, $S.max_rounds)
       } catch {
         Say ("{0}  [corrupt state.json]" -f $d.Name)
       }
@@ -927,13 +1122,15 @@ function Invoke-Status {
 }
 
 function Show-Help {
-  Say 'usage: council.ps1 doctor|init|open|rebut|retry|status [options]'
-  Say '  doctor  [-Chair gemini|opus] [-All] [-Live]'
-  Say '  init    -Mode debate|panel -Brief <file.md> -Name <ascii> -Project <dir> [-OpusEffort max|xhigh] ...'
-  Say '  open    (-Session <dir> | init options)   # runs Round 1 external workers in parallel'
-  Say '  rebut   -Session <dir> -Board <board.md> [-Round N] [-Force]'
-  Say '  retry   -Session <dir> -Member gpt|opus|gemini [-Round N]'
-  Say '  status  [-Session <dir>] [-List]'
+  Say 'usage: council.ps1 doctor|init|open|present|judge|rebut|retry|status [options]'
+  Say '  doctor   [-Chair gemini|opus] [-All] [-Live]'
+  Say '  init     -Mode debate|panel|inquiry [-Presenter gemini|gpt|opus] [-Dossier <file.md>] -Brief <file.md> -Name <ascii> -Project <dir> [-OpusEffort max|xhigh] ...'
+  Say '  open     (-Session <dir> | init options)   # debate/panel Round 1; inquiry runs present (if needed) + judge'
+  Say '  present  -Session <dir>                    # inquiry Stage 1: external presenter generates dossier'
+  Say '  judge    -Session <dir> [-Dossier <file>]  # inquiry Stage 2: sends dossier to the other two models'
+  Say '  rebut    -Session <dir> -Board <board.md> [-Round N] [-Force]'
+  Say '  retry    -Session <dir> -Member gpt|opus|gemini [-Round N]  # -Round 0 retries inquiry present'
+  Say '  status   [-Session <dir>] [-List]'
 }
 
 # ---------------------------------------------------------------- dispatch
@@ -944,18 +1141,67 @@ switch ($Command) {
   'init' {
     $S = New-CouncilSession
     Say ("tri-council session initialized: {0}" -f $S.session_dir)
-    Say ("mode: {0} | chair: {1} | externals: {2} | anonymous: {3}" -f $S.mode, $S.chair, (@($S.externals) -join ', '), $S.anonymous)
-    Say ("chair prompt guide: {0}" -f (Join-Path $S.session_dir ("r1_prompt_{0}.md" -f $S.chair)))
-    Say ("next: write r1_{0}.md (blind opening) and run: council.ps1 open -Session `"{1}`"" -f $S.chair, $S.session_dir)
+    if ($S.mode -eq 'inquiry') {
+      Say ("mode: inquiry | chair(inquirer): {0} | presenter: {1} | judges: {2} | anonymous: {3}" -f $S.chair, $S.presenter, (@($S.judges) -join ', '), $S.anonymous)
+      if ($S.presenter -eq $S.chair) {
+        if ($S.dossier_ready) {
+          Say ("dossier ready: {0}" -f $S.dossier_file)
+          Say ("next: run council.ps1 judge -Session `"{0}`"" -f $S.session_dir)
+        } else {
+          Say ("presenter guide: {0}" -f (Join-Path $S.session_dir ("dossier_prompt_{0}.md" -f $S.presenter)))
+          Say ("next: Chair ({0}) writes {1}, then runs: council.ps1 judge -Session `"{2}`"" -f $S.chair, $S.dossier_file, $S.session_dir)
+        }
+      } else {
+        Say ("next: run council.ps1 present -Session `"{0}`" (generates dossier_{1}.md), then council.ps1 judge -Session `"{0}`"" -f $S.session_dir, $S.presenter)
+      }
+    } else {
+      Say ("mode: {0} | chair: {1} | externals: {2} | anonymous: {3}" -f $S.mode, $S.chair, (@($S.externals) -join ', '), $S.anonymous)
+      Say ("chair prompt guide: {0}" -f (Join-Path $S.session_dir ("r1_prompt_{0}.md" -f $S.chair)))
+      Say ("next: write r1_{0}.md (blind opening) and run: council.ps1 open -Session `"{1}`"" -f $S.chair, $S.session_dir)
+    }
     exit 0
+  }
+
+  'present' {
+    $S = if ($Session) { Load-State $Session } else { New-CouncilSession }
+    if ($PSBoundParameters.ContainsKey('TimeoutMin')) { $S.timeout_min = $TimeoutMin; Save-State $S }
+    if ($PSBoundParameters.ContainsKey('OpusBudgetUsd')) { $S.opus_budget_usd = $OpusBudgetUsd; Save-State $S }
+    $ok = Invoke-InquiryPresent $S
+    if ($ok) { exit 0 } else { exit 1 }
+  }
+
+  'judge' {
+    $S = Load-State $Session
+    if ($PSBoundParameters.ContainsKey('TimeoutMin')) { $S.timeout_min = $TimeoutMin; Save-State $S }
+    if ($PSBoundParameters.ContainsKey('OpusBudgetUsd')) { $S.opus_budget_usd = $OpusBudgetUsd; Save-State $S }
+    $ok = Invoke-InquiryJudge $S
+    if ($ok) { exit 0 } else { exit 1 }
   }
 
   'open' {
     $S = if ($Session) { Load-State $Session } else { New-CouncilSession }
     if ($PSBoundParameters.ContainsKey('TimeoutMin')) { $S.timeout_min = $TimeoutMin; Save-State $S }
     if ($PSBoundParameters.ContainsKey('OpusBudgetUsd')) { $S.opus_budget_usd = $OpusBudgetUsd; Save-State $S }
-    $ok = Invoke-ParallelAdapters -S $S -Members @($S.externals) -RoundNum 1 -ExtraImages @() -ExtraAttach @()
-    if ($ok) { exit 0 } else { exit 1 }
+    if ($S.mode -eq 'inquiry') {
+      if ($Dossier) {
+        if (-not (Test-Path -LiteralPath $Dossier -PathType Leaf)) { Fail "Dossier file not found: $Dossier" 2 }
+        $dSrc = (Resolve-Path -LiteralPath $Dossier).ProviderPath
+        if ($dSrc -ine $S.dossier_file) { Copy-Item -LiteralPath $dSrc -Destination $S.dossier_file -Force }
+        $S.dossier_ready = $true; Save-State $S
+      }
+      if (-not (Test-Path -LiteralPath $S.dossier_file -PathType Leaf) -or ((Get-Item -LiteralPath $S.dossier_file).Length -eq 0)) {
+        if ($S.presenter -eq $S.chair) {
+          Fail ("Chair ({0}) is the presenter. Write {1} first (or pass -Dossier <file.md>), then run judge/open." -f $S.chair, $S.dossier_file) 2
+        }
+        $pOk = Invoke-InquiryPresent $S
+        if (-not $pOk) { exit 1 }
+      }
+      $jOk = Invoke-InquiryJudge $S
+      if ($jOk) { exit 0 } else { exit 1 }
+    } else {
+      $ok = Invoke-ParallelAdapters -S $S -Members @($S.externals) -RoundNum 1 -Stage 'round' -ExtraImages @() -ExtraAttach @()
+      if ($ok) { exit 0 } else { exit 1 }
+    }
   }
 
   'rebut' {
@@ -979,7 +1225,7 @@ switch ($Command) {
     Write-RebuttalPrompts -S $S -RoundNum $targetRound -BoardPath $boardDest
     Save-State $S
 
-    $ok = Invoke-ParallelAdapters -S $S -Members @($S.externals) -RoundNum $targetRound -ExtraImages $extraImgs -ExtraAttach $extraAtts
+    $ok = Invoke-ParallelAdapters -S $S -Members @($S.externals) -RoundNum $targetRound -Stage 'round' -ExtraImages $extraImgs -ExtraAttach $extraAtts
     if ($ok) { exit 0 } else { exit 1 }
   }
 
@@ -987,12 +1233,18 @@ switch ($Command) {
     $S = Load-State $Session
     if (@('gpt', 'opus', 'gemini') -notcontains $Member) { Fail "-Member must be gpt, opus, or gemini (got '$Member')." 2 }
     if (@($S.externals) -notcontains $Member) { Fail "Member '$Member' is not an external worker for chair '$($S.chair)'." 2 }
-    $targetRound = if ($Round -gt 0) { $Round } else { [Math]::Max(1, [int]$S.current_round) }
+    $targetRound = if ($Round -ge 0) { $Round } else { [Math]::Max(1, [int]$S.current_round) }
+    $stage = if ($targetRound -eq 0 -and $S.mode -eq 'inquiry' -and $Member -eq $S.presenter) { 'present' } else { 'round' }
     if ($PSBoundParameters.ContainsKey('TimeoutMin')) { $S.timeout_min = $TimeoutMin }
     if ($PSBoundParameters.ContainsKey('OpusBudgetUsd')) { $S.opus_budget_usd = $OpusBudgetUsd }
     Save-State $S
 
-    $ok = Invoke-ParallelAdapters -S $S -Members @($Member) -RoundNum $targetRound -ExtraImages @() -ExtraAttach @()
+    $ok = Invoke-ParallelAdapters -S $S -Members @($Member) -RoundNum $targetRound -Stage $stage -ExtraImages @() -ExtraAttach @()
+    if ($ok -and $stage -eq 'present') {
+      $S.dossier_ready = $true
+      Write-InquiryJudgePrompts $S
+      Save-State $S
+    }
     if ($ok) { exit 0 } else { exit 1 }
   }
 
