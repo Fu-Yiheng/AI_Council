@@ -18,7 +18,7 @@ Built to eliminate anchoring, sycophancy, and unverified hallucinations in multi
      - **Opus**: global structure, scientific rigor, methodology/reviewer-2 critique, and systemic risks;
      - **Gemini**: multimodal figures/tables, long-context cross-file consistency, and requirement alignment.
    - **`inquiry` (Structured Hearing / 质询)**: You explicitly designate **who provides the materials** (`-Presenter gemini|gpt|opus`). That model prepares a structured dossier (`dossier_<presenter>.md`), which is handed simultaneously to the **other two models** for completely independent, blind judgment (`r1_<judge1>.md`, `r1_<judge2>.md`). Finally, the **inquiring Chair** (the AI that initiated the inquiry) verifies disputed claims against local files and writes the final summary (`council_summary.md`).
-   - Both `SKILL.md` and `council.ps1` enforce `-Mode debate|panel|inquiry` (no silent default), `-Presenter gemini|gpt|opus` for `inquiry`, and `-OpusEffort xhigh|max` when Opus runs externally.
+   - Both `SKILL.md` and `council.ps1` enforce `-Mode debate|panel|inquiry` (no silent default) and `-Presenter gemini|gpt|opus` for `inquiry`. Default external models & efforts: **GPT `gpt-6.3-astra` / `high`** and **Opus `claude-opus-5-5` / `xhigh`** (overridable via `-GptModel`, `-GptEffort`, `-OpusModel`, `-OpusEffort xhigh|max`).
 
 2. **True Parallel Blind Execution**
    - In `debate` / `panel`, `council.ps1 open` launches local GPT CLI and local Opus CLI **concurrently** in read-only mode while the Chair writes its own `r1_<chair>.md` before reading external responses.
@@ -117,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.agents\skills\tri-co
 
 ## Usage
 
-In Antigravity, invoke the skill in natural language and specify **`debate`**, **`panel`**, or **`inquiry`** (plus who provides the materials for `inquiry` and Opus effort `xhigh`/`max`; if omitted, the agent asks upfront):
+In Antigravity, invoke the skill in natural language and specify **`debate`**, **`panel`**, or **`inquiry`** (plus who provides the materials for `inquiry`; if omitted, the agent asks upfront). Defaults are **`gpt-6.3-astra` (`high`)** and **`claude-opus-5-5` (`xhigh`)**, overridable anytime:
 
 - *"Start a `debate` tri-council with GPT, Opus (xhigh), and Gemini on our experimental design in `plan.md`."*
 - *"Run a `panel` tri-council (anonymous, Opus max) to audit `paper.tex`, `analysis.py`, and `fig2.png`."*
@@ -131,15 +131,15 @@ $COUNCIL = "$HOME\.agents\skills\tri-council\scripts\council.ps1"
 # 1. Check adapters (-All includes the reserved Claude-chair Gemini adapter)
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL doctor -Chair gemini
 
-# 2A. debate / panel flow
+# 2A. debate / panel flow (defaults: gpt-6.3-astra/high, claude-opus-5-5/xhigh)
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL init `
-  -Mode panel -OpusEffort xhigh -Brief ".\brief.md" -Name "design_audit" -Project "."
+  -Mode panel -Brief ".\brief.md" -Name "design_audit" -Project "."
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL open  -Session "<session_dir>"
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL rebut -Session "<session_dir>" -Board "<session_dir>\board_r1.md"
 
 # 2B. inquiry flow (e.g. GPT presents -> Opus & Gemini independently judge -> Chair summarizes)
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL init `
-  -Mode inquiry -Presenter gpt -OpusEffort xhigh -Brief ".\brief.md" -Name "method_inquiry" -Project "."
+  -Mode inquiry -Presenter gpt -Brief ".\brief.md" -Name "method_inquiry" -Project "."
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL present -Session "<session_dir>"
 powershell -NoProfile -ExecutionPolicy Bypass -File $COUNCIL judge   -Session "<session_dir>"
 
@@ -172,7 +172,7 @@ MIT — see [LICENSE](LICENSE).
    - **`debate`（平等圆桌）**：三方同题独立盲开 → 主持人提炼分歧板 → 针对分歧编号（`D1, D2, ...`）交叉质询 → 本地核实裁决。适合理论推导、实验方案设计、审稿意见回复、论文立意争论。
    - **`panel`（分工互补）**：按三家强项分配专属审视视角后再交叉质询——**GPT** 专攻数学推导/代码逻辑与硬漏洞；**Opus** 专攻结构叙事/科研严谨性与系统风险；**Gemini** 专攻多模态图件/长上下文与跨文件一致性。
    - **`inquiry`（质询模式）**：由用户指定某一方（`-Presenter gemini|gpt|opus`）整理并提交材料包（`dossier_<presenter>.md`） → 同步提供给另外两方互不可见地做出独立判断（`r1_<judge1>.md`、`r1_<judge2>.md`） → 最后由**提出质询的 AI**（当前即主持人）对照本地文件核实并做最终总结（`council_summary.md`）。
-   - 发起时必须明确 `-Mode debate|panel|inquiry`（`inquiry` 另需明确 `-Presenter`，Opus 参与时另需 `-OpusEffort xhigh|max`），未指定时脚本拦截并提示先问用户。
+   - 发起时必须明确 `-Mode debate|panel|inquiry`（`inquiry` 另需明确 `-Presenter`），未指定时脚本拦截并提示先问用户；外部模型默认 **`gpt-6.3-astra` / `high`** 与 **`claude-opus-5-5` / `xhigh`**（可随时覆盖）。
 2. **并发独立执行，消除锚定从众**：
    - `debate`/`panel` 的首轮盲开与 `inquiry` 的双评审独立判断均并发且互不可见；支持 `-Anonymous`（`Panelist A/B/C` 匿名标签）与 `retry` 单方补跑（`-Round 0` 补跑质询材料提交阶段）。
 3. **证据核实铁律**：

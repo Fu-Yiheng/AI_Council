@@ -15,7 +15,7 @@ Subcommands:
   doctor   [-Chair gemini|opus] [-All] [-Live]
   init     -Mode debate|panel|inquiry [-Presenter gemini|gpt|opus] [-Dossier <file.md>]
            -Brief <file.md> -Name <ascii> -Project <dir> [-Chair gemini|opus]
-           [-OpusEffort max|xhigh] [-GptModel gpt-6.2-sol] [-GptEffort xhigh] [-GeminiModel gemini-4-neon-xhigh]
+           [-OpusModel claude-opus-5-5] [-OpusEffort xhigh|max] [-GptModel gpt-6.3-astra] [-GptEffort high] [-GeminiModel gemini-4-neon-xhigh]
            [-AddDir "a;b"] [-Image "a.png;b.png"] [-Attach "f1;f2"] [-Transcript <jsonl>]
            [-Anonymous] [-MaxRounds 2] [-OpusBudgetUsd 10] [-TimeoutMin 60] [-SessionDir <dir>] [-SessionsRoot <dir>]
   open     (either -Session <dir> created by init, OR the same creation flags as init)
@@ -35,8 +35,8 @@ Subcommands:
 Strict rules enforced by script:
   1. -Mode is REQUIRED and must be 'debate', 'panel', or 'inquiry' (never silently defaulted).
   2. For -Mode inquiry, -Presenter is REQUIRED and must be 'gemini', 'gpt', or 'opus'.
-  3. Whenever 'opus' is an external participant (-Chair gemini), -OpusEffort is REQUIRED and must be 'max' or 'xhigh'.
-  4. GPT always uses local Codex CLI (gpt.ps1); 'ultra' effort blocked unless -AllowUltra.
+  3. Whenever 'opus' is an external participant (-Chair gemini), -OpusEffort defaults to 'xhigh' and must be 'max' or 'xhigh' (-OpusModel defaults to 'claude-opus-5-5').
+  4. GPT always uses local Codex CLI (gpt.ps1), defaulting to 'gpt-6.3-astra' / 'high'; 'ultra' effort blocked unless -AllowUltra.
   5. All external workers run read-only; sessions live outside project/cloud dirs by default (%USERPROFILE%\.gemini\tri-council\sessions).
 
 Optional config file: %USERPROFILE%\.tri-council\config.json
@@ -69,10 +69,10 @@ param(
   [string]$Member = '',
   [int]$Round = -1,
 
-  [string]$GptModel = 'gpt-6.2-sol',
-  [string]$GptEffort = 'xhigh',
-  [string]$OpusModel = 'opus',
-  [string]$OpusEffort = '',
+  [string]$GptModel = 'gpt-6.3-astra',
+  [string]$GptEffort = 'high',
+  [string]$OpusModel = 'claude-opus-5-5',
+  [string]$OpusEffort = 'xhigh',
   [double]$OpusBudgetUsd = 10,
   [string]$GeminiModel = '',
 
@@ -330,7 +330,7 @@ function Assert-InputsForNewSession {
   $externals = Get-ExternalMembers $Chair
   if ($externals -contains 'opus') {
     if (@('max', 'xhigh') -notcontains $OpusEffort) {
-      Fail "-OpusEffort is REQUIRED when Opus participates externally and must be 'max' or 'xhigh' (got '$OpusEffort'). Ask the user before starting." 2
+      Fail "-OpusEffort must be 'xhigh' (default) or 'max' (got '$OpusEffort')." 2
     }
   }
   if (@('low', 'medium', 'high', 'xhigh', 'max', 'ultra') -notcontains $GptEffort) {
@@ -1124,7 +1124,7 @@ function Invoke-Status {
 function Show-Help {
   Say 'usage: council.ps1 doctor|init|open|present|judge|rebut|retry|status [options]'
   Say '  doctor   [-Chair gemini|opus] [-All] [-Live]'
-  Say '  init     -Mode debate|panel|inquiry [-Presenter gemini|gpt|opus] [-Dossier <file.md>] -Brief <file.md> -Name <ascii> -Project <dir> [-OpusEffort max|xhigh] ...'
+  Say '  init     -Mode debate|panel|inquiry [-Presenter gemini|gpt|opus] [-Dossier <file.md>] -Brief <file.md> -Name <ascii> -Project <dir> [-GptModel gpt-6.3-astra] [-GptEffort high] [-OpusModel claude-opus-5-5] [-OpusEffort xhigh|max] ...'
   Say '  open     (-Session <dir> | init options)   # debate/panel Round 1; inquiry runs present (if needed) + judge'
   Say '  present  -Session <dir>                    # inquiry Stage 1: external presenter generates dossier'
   Say '  judge    -Session <dir> [-Dossier <file>]  # inquiry Stage 2: sends dossier to the other two models'

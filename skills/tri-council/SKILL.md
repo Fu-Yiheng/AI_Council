@@ -27,11 +27,10 @@ description: >-
    - **`inquiry`（质询模式）**：用户指定谁提供材料，发给另外两个 AI 互不可见地做独立判断，最后由提出质询的 AI（当前即主持人 Gemini）本地核实并总结。
 2. **仅 `inquiry` 模式必填：材料提供方（`-Presenter`，脚本强制必填）**：
    - 必须由用户指定 **`gemini`**、**`gpt`** 或 **`opus`** 之一来整理并提供待质询材料。
-3. **Opus 思考强度（`-OpusEffort`，脚本强制必填）**：
-   - 沿用 `opus-worker` 规矩，必须由用户指定 **`xhigh`** 或 **`max`**（本对话内已指定则沿用，未指定就与模式/提供方一起问）。
 
-其余参数可采用安全默认值（用户若另有要求则照做）：
-- **GPT 后端与强度**：固定走**本机 Codex CLI**（`gpt.ps1`），默认 `gpt-6.2-sol` + `xhigh`（严禁默认用 `ultra`）；
+其余参数采用已约定的默认值（用户若另有要求则照做）：
+- **GPT 后端与默认配置**：固定走**本机 Codex CLI**（`gpt.ps1`），默认 **`gpt-6.3-astra` + `high`**（严禁默认用 `ultra`）；
+- **Opus 后端与默认配置**：固定走**本机 Claude Code CLI**（`opus.ps1`），默认 **`claude-opus-5-5` + `xhigh`**（可按用户要求改为 `max`）；
 - **轮数上限**：`debate` / `panel` 默认 `MaxRounds = 2`（盲开 + 质询，最多 3）；`inquiry` 默认 1 轮独立判断后直接总结（若发现重大争议可再选跑 `rebut` 追问）；
 - **标签方式**：默认具名（`Gemini / GPT / Opus`）；用户说「匿名 / 盲评」时加 `-Anonymous`（映射为 `Panelist A / B / C`）；
 - **读写权限**：全程**只读**，三方只讨论不改源码；定案后再由用户决定谁去执行修改。
@@ -73,12 +72,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.agents\skills\tri-co
    powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.agents\skills\tri-council\scripts\council.ps1" init `
      -Chair gemini `
      -Mode <debate|panel> `
-     -OpusEffort <xhigh|max> `
      -Brief "<brief_draft.md>" `
      -Name "<ascii_slug>" `
      -Project "<项目根目录>" `
      -Transcript "<Artifact Directory Path>\.system_generated\logs\transcript.jsonl" `
-     -GptModel gpt-6.2-sol -GptEffort xhigh `
+     -GptModel gpt-6.3-astra -GptEffort high `
+     -OpusModel claude-opus-5-5 -OpusEffort xhigh `
      -MaxRounds 2
    ```
    - 可选参数：`-AddDir "<dir1;dir2>"`、`-Image "<img1.png;img2.png>"`、`-Anonymous`、`-OpusBudgetUsd 10`、`-TimeoutMin 60`。
@@ -117,7 +116,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.agents\skills\tri-co
   -Chair gemini `
   -Mode inquiry `
   -Presenter <gemini|gpt|opus> `
-  -OpusEffort <xhigh|max> `
   -Brief "<brief_draft.md>" `
   -Name "<ascii_slug>" `
   -Project "<项目根目录>" `

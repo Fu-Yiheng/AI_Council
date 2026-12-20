@@ -10,7 +10,7 @@
 | 主持人自写文件 | `rN_gemini.md`（或 `dossier_gemini.md`） | `rN_opus.md`（或 `dossier_opus.md`） |
 | 并行外部 Worker 1 | `gpt`（本地 `gpt.ps1` / Codex CLI） | `gpt`（本地 `gpt.ps1` / Codex CLI） |
 | 并行外部 Worker 2 | `opus`（本地 `opus.ps1` / `claude.exe`） | `gemini`（本地 `gemini.py` / `agy.exe`） |
-| 必填发起参数 | `-Mode debate\|panel\|inquiry` + `-OpusEffort max\|xhigh`（`inquiry` 另需 `-Presenter`） | `-Mode debate\|panel\|inquiry`（无需 `-OpusEffort`，`inquiry` 另需 `-Presenter`） |
+| 必填发起参数 | `-Mode debate\|panel\|inquiry`（`inquiry` 另需 `-Presenter`；默认 GPT `gpt-6.3-astra`/`high`，Opus `claude-opus-5-5`/`xhigh`） | `-Mode debate\|panel\|inquiry`（`inquiry` 另需 `-Presenter`；默认 GPT `gpt-6.3-astra`/`high`，可选 `-GeminiModel`） |
 | 会话档案格式 | `state.json` + `dossier_*.md` + `rN_{gemini,gpt,opus}.md` + `board_rN.md` + `council_summary.md` | **完全一致** |
 
 ## 2. `council.ps1` 已实现的 `-Chair opus` 命令签名
@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<tri-council>\scripts\counc
   -Name "<slug>" `
   -Project "<项目目录>" `
   -Attach "<文件1;文件2>" `
-  -GptModel gpt-6.2-sol -GptEffort xhigh `
+  -GptModel gpt-6.3-astra -GptEffort high `
   -GeminiModel gemini-4-neon-xhigh
 
 # 2B. inquiry（质询）模式：例如指定 GPT 提供材料，Opus 与 Gemini 独立判断，Opus 最终总结
